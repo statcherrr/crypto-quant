@@ -1,0 +1,29 @@
+# Local data and artifacts (reproducible from public endpoints)
+var/
+*.db
+*.db-journal
+*.sqlite
+
+# Secrets: Phase 1 needs none, but never commit an .env by accident
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OS
+.DS_Store
