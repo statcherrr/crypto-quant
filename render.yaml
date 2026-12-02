@@ -1,9 +1,9 @@
 # Render deployment configuration for Option A:
-# Single disk-backed Render Web Service.
-# One paid Web Service owns the persistent disk.
-# API, scheduler, and paper-trading processes run within that service.
+# Single Render Web Service (Free tier).
+# Supabase PostgreSQL provides persistent storage.
+# API and paper-trading processes run within this service.
 # Static frontend served from same origin.
-# SQLite is accessed only by this service (no concurrent access).
+# No persistent disk required.
 
 services:
   - type: web
@@ -12,7 +12,7 @@ services:
     pythonVersion: "3.11.9"
     buildCommand: pip install -r requirements.txt
     startCommand: python api/server.py
-    healthCheckPath: /health
+    healthCheckPath: /ready
     envVars:
       - key: PORT
         value: "8080"
@@ -22,34 +22,30 @@ services:
         value: "1"
       - key: HLQ_MODE
         value: "research"
-      - key: HLQ_STORAGE__DATABASE_PATH
-        value: /var/data/market_data.db
-      - key: HLQ_STORAGE__SNAPSHOT_DIR
-        value: /var/data/universe_snapshots
-      - key: HLQ_STORAGE__EXPORT_DIR
-        value: /var/data/exports
+      - key: DATABASE_URL
+        fromSecret: supabase_db_url
+      - key: HLQ_PRODUCTION
+        value: "true"
       - key: HLQ_LOGGING__LEVEL
         value: "INFO"
       - key: HLQ_LOGGING__JSON_LOGS
         value: "true"
-    disk:
-      name: quant-data
-      mountPath: /var/data
-      sizeGB: 10
+    # No persistent disk needed — Supabase provides the database.
+    # disk: # REMOVED — Supabase PostgreSQL replaces persistent disk
 
 # No separate Worker service — scheduler runs in-process within the Web service.
-# No Cron Job with persistent disk — Render limitation.
-# All data persistence goes through the single disk-backed SQLite database.
+# No persistent disk — Supabase PostgreSQL provides all persistence.
+# Data persistence goes through Supabase PostgreSQL (DATABASE_URL).
 
 # Render Plan requirements:
-# - Starter plan or higher (persistent disk requires paid plan)
-# - Minimum 10 GB disk (this config requests 10 GB)
+# - Free tier (no persistent disk needed)
 # - Environment variables set in dashboard or via render.yaml
 # - Python 3.11 runtime
 
 # Manual dashboard actions (required):
-# 1. Ensure the service plan includes persistent disk (Starter or higher)
-# 2. If not already set, configure the service to use the attached disk
-#    for /var/data (Render auto-mounts when disk is configured)
-# 3. Set PORT environment variable if not auto-detected (usually auto)
+# 1. Create a Render secret named 'supabase_db_url' with your Supabase
+#    PostgreSQL connection string (postgresql://postgres:PASSWORD@db.<project>.supabase.co:5432/postgres)
+# 2. Set HLQ_PRODUCTION=true (already in render.yaml)
+# 3. PORT is auto-set by Render
 # 4. Deploy after verifying environment variables
+# 5. Verify /ready returns 200 after deployment

@@ -156,7 +156,7 @@ class UniverseConfig(BaseModel):
     )
     snapshot_dir: str = Field(
         default="var/universe_snapshots",
-        description="Directory for auditable universe snapshots",
+        description="Directory for auditable universe snapshots (local dev only; stored in DB in production)",
     )
 
     @field_validator("weights")
@@ -174,19 +174,39 @@ class UniverseConfig(BaseModel):
 
 
 class StorageConfig(BaseModel):
-    """Local persistence configuration."""
+    """Persistence configuration.
 
-    backend: Literal["sqlite", "json"] = Field(
+    Production: set DATABASE_URL (PostgreSQL connection string) or
+    HLQ_STORAGE__DATABASE_URL. Local development: use database_path
+    (SQLite file).
+    """
+
+    backend: Literal["sqlite", "json", "postgres"] = Field(
         default="sqlite",
-        description="sqlite (default, zero-infra) or json (export-friendly)",
+        description="sqlite (local dev) or postgres (production)",
     )
     database_path: str = Field(
-        default="var/market_data.db", description="SQLite database file path"
+        default="var/market_data.db", description="SQLite database file path (local dev)"
+    )
+    database_url: str | None = Field(
+        default=None,
+        description="PostgreSQL connection string (production). Set via DATABASE_URL or HLQ_STORAGE__DATABASE_URL.",
     )
     snapshot_dir: str = Field(
-        default="var/universe_snapshots", description="Universe snapshot directory"
+        default="var/universe_snapshots",
+        description="Universe snapshot directory (local dev only; Supabase stores snapshots in production)",
     )
-    export_dir: str = Field(default="var/exports", description="JSON export directory")
+    export_dir: str = Field(
+        default="var/exports",
+        description="JSON export directory (local dev only; not available on Render Free)",
+    )
+
+    @model_validator(mode="after")
+    def _require_url_for_postgres(self) -> StorageConfig:
+        """If backend is postgres, database_url must be set."""
+        if self.backend == "postgres" and not self.database_url:
+            raise ValueError("database_url is required when backend is 'postgres'")
+        return self
 
 
 class LoggingConfig(BaseModel):
@@ -242,15 +262,49 @@ def load_settings(**overrides) -> Settings:
     return Settings(**overrides)
 
 
+def _detect_backend(settings: Settings) -> Literal["sqlite", "postgres"]:
+    """Detect which backend to use based on configuration.
+
+    Production: DATABASE_URL or HLQ_STORAGE__DATABASE_URL set → postgres.
+    Local dev: neither set → sqlite (default).
+    """
+    db_url = settings.storage.database_url
+    if db_url:
+        return "postgres"
+    # Check DATABASE_URL (Render sets this directly, not under HLQ_ prefix)
+    raw_db_url = os.environ.get("DATABASE_URL")
+    if raw_db_url:
+        return "postgres"
+    hlq_db_url = os.environ.get("HLQ_STORAGE__DATABASE_URL")
+    if hlq_db_url:
+        return "postgres"
+    return "sqlite"
+
+
 def ensure_data_dirs(settings: Settings) -> None:
-    """Create the local data directories referenced by settings."""
-    paths = [
-        Path(settings.storage.database_path).parent,
-        Path(settings.storage.snapshot_dir),
-        Path(settings.storage.export_dir),
-    ]
-    for path in paths:
-        os.makedirs(path, exist_ok=True)
+    """Create the local data directories referenced by settings (SQLite only).
+
+    In production (PostgreSQL / Render), no local data directories are needed.
+    In local dev (SQLite), all three directories are created.
+    """
+    if _detect_backend(settings) == "sqlite":
+        paths = [
+            Path(settings.storage.database_path).parent,
+            Path(settings.storage.snapshot_dir),
+            Path(settings.storage.export_dir),
+        ]
+        for path in paths:
+            os.makedirs(path, exist_ok=True)
+
+
+def get_store(settings: Settings):
+    """Return a data store instance (SQLite or PostgreSQL) based on settings."""
+    backend = _detect_backend(settings)
+    if backend == "postgres":
+        from data.postgres import PostgresStore
+        return PostgresStore(settings.storage.database_url)  # type: ignore
+    from data import DataStore
+    return DataStore(settings.storage.database_path)  # type: ignore
 
 
 __all__ = [
@@ -262,6 +316,7 @@ __all__ = [
     "LoggingConfig",
     "load_settings",
     "ensure_data_dirs",
+    "get_store",
     "SUPPORTED_INTERVALS",
     "REQUIRED_INTERVALS",
 ]
