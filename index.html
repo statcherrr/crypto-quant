@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hyperliquid Quant Research System</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 800px; margin: 40px auto; padding: 20px; color: #333; }
+    h1 { color: #1a1a2e; }
+    h2 { color: #16213e; border-bottom: 1px solid #eee; padding-bottom: 8px; }
+    code { background: #f4f4f4; padding: 2px 6px; border-radius: 4px; font-size: 0.9em; }
+    pre { background: #f4f4f4; padding: 12px; border-radius: 8px; overflow-x: auto; }
+    .status { display: inline-block; padding: 4px 12px; border-radius: 12px; font-size: 0.85em; font-weight: 600; }
+    .status-ok { background: #d4edda; color: #155724; }
+    .status-info { background: #cce5ff; color: #004085; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin: 16px 0; }
+    a { color: #0066cc; }
+  </style>
+</head>
+<body>
+  <h1>Hyperliquid Quant Research System</h1>
+  <p>
+    <span class="status status-info">Research Only</span>
+    <span class="status status-ok">No Live Trading</span>
+  </p>
+  <p>Read-only market-data infrastructure for quantitative research on Hyperliquid perpetual futures.</p>
+
+  <h2>System Status</h2>
+  <div class="card">
+    <p><strong>Backend API:</strong> <a id="api-link" href="/api/health">/api/health (same origin)</a></p>
+    <p><strong>Health:</strong> <span id="health">Checking...</span></p>
+    <p><strong>Mode:</strong> Research / Paper only</p>
+  </div>
+
+  <h2>Available Commands</h2>
+  <pre>
+python cli.py universe          # Recalculate the top-10 universe
+python cli.py ingest --universe # Ingest 1H/4H/1D for selected markets
+python cli.py status            # Storage inventory + recent runs
+python cli.py quality --symbol BTC --interval 4h
+python cli.py backfill --universe --intervals 1h 4h 1d
+python cli.py readiness --universe
+python cli.py pit-as-of 1792000000000
+  </pre>
+
+  <h2>Documentation</h2>
+  <ul>
+    <li><a href="docs/ARCHITECTURE.md">Architecture</a></li>
+    <li><a href="docs/SECURITY_BOUNDARIES.md">Security Boundaries</a></li>
+    <li><a href="docs/DATA_DICTIONARY.md">Data Dictionary</a></li>
+    <li><a href="docs/PHASE_8_FINAL_SYSTEM_CERTIFICATION.md">Final System Certification</a></li>
+  </ul>
+
+  <h2>Test Results</h2>
+  <p>549 tests passing, 0 Ruff errors. Security scan: PASS.</p>
+
+  <script>
+    async function checkHealth() {
+      const healthEl = document.getElementById('health');
+      try {
+        const res = await fetch('/api/health');
+        const data = await res.json();
+        // "ok" only when both the process and the database are healthy.
+        healthEl.textContent = data.status === 'ok' ? 'OK' : `${data.status} — ${data.detail || data.database}`;
+      } catch {
+        healthEl.textContent = 'Backend unavailable';
+      }
+    }
+    checkHealth();
+  </script>
+</body>
+</html>

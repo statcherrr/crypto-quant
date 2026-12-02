@@ -29,7 +29,9 @@ from typing import Any
 from config import ensure_data_dirs, load_settings
 from connectors.hyperliquid import HyperliquidPublicClient
 from data import DataStore, quality_report
+from data.backup import backup_database, list_backups
 from data.ingest import IngestionService
+from data.lock import IngestionLock
 from data.readiness import evaluate_readiness
 from universe import SnapshotStore, UniverseSelector, render_audit_report
 
@@ -98,10 +100,11 @@ def cmd_universe(args: argparse.Namespace) -> int:
     """Calculate, print, and persist the current universe."""
     settings, client, store, _, service, _ = build_services(args)
     try:
-        snapshot = service.refresh_universe(
-            with_volume_baselines=not args.no_baselines,
-            persist=not args.dry_run,
-        )
+        with IngestionLock(settings.storage.database_path):
+            snapshot = service.refresh_universe(
+                with_volume_baselines=not args.no_baselines,
+                persist=not args.dry_run,
+            )
     finally:
         client.close()
 
@@ -125,22 +128,23 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     """Ingest candles for explicit symbols or the selected universe."""
     settings, client, store, _, service, _ = build_services(args)
     try:
-        if args.universe:
-            reports = service.ingest_universe_timeframes(
-                args.timeframes or settings.data.eligible_timeframes,
-                limit=args.limit,
-            )
-        else:
-            if not args.symbols:
-                print("error: pass --symbols BTC,ETH or --universe", file=sys.stderr)
-                return 2
-            symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
-            intervals = args.timeframes or [args.interval]
-            reports = []
-            for interval in intervals:
-                reports.extend(
-                    service.ingest_many(symbols, interval, limit=args.limit)
+        with IngestionLock(settings.storage.database_path):
+            if args.universe:
+                reports = service.ingest_universe_timeframes(
+                    args.timeframes or settings.data.eligible_timeframes,
+                    limit=args.limit,
                 )
+            else:
+                if not args.symbols:
+                    print("error: pass --symbols BTC,ETH or --universe", file=sys.stderr)
+                    return 2
+                symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+                intervals = args.timeframes or [args.interval]
+                reports = []
+                for interval in intervals:
+                    reports.extend(
+                        service.ingest_many(symbols, interval, limit=args.limit)
+                    )
     finally:
         client.close()
 
@@ -282,6 +286,8 @@ def cmd_backfill(args: argparse.Namespace) -> int:
     the (symbol, interval, open_time_ms) primary key).
     """
     settings, client, store, _, service, snapshot_store = build_services(args)
+    lock = IngestionLock(settings.storage.database_path)
+    lock.acquire()
     try:
         # Determine target symbols and intervals
         if args.universe:
@@ -420,6 +426,10 @@ def cmd_backfill(args: argparse.Namespace) -> int:
                 f"{total_added} new candles added, {failures} failures"
             )
     finally:
+        try:
+            lock.release()
+        except Exception:
+            pass
         client.close()
     return 0
 
@@ -517,6 +527,32 @@ def cmd_funding_feasibility(args: argparse.Namespace) -> int:
     print("fundingHistory in allowlist:", "fundingHistory" in ALLOWED_INFO_TYPES)
     print("Conclusion: historical funding not feasible via unauthenticated public API.")
     return 0
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
+    """Perform an online SQLite backup with integrity verification."""
+    settings, client, store, _, _, _ = build_services(args)
+    client.close()
+
+    db_path = settings.storage.database_path
+    try:
+        backup_path = backup_database(
+            db_path,
+            backup_dir=args.dir,
+        )
+        # Verify integrity
+        from data.backup import verify_backup
+        verify_backup(backup_path)
+        print(f"Backup created and verified: {backup_path}")
+        # List all backups
+        backups = list_backups(args.dir)
+        print(f"\n{len(backups)} backup(s) available:")
+        for b in backups[:5]:
+            print(f"  {b['filename']}  {b['size_bytes']} bytes  {b['created_at']}")
+        return 0
+    except Exception as exc:
+        print(f"error: backup failed: {exc}", file=sys.stderr)
+        return 1
 
 
 def pit_universe(
@@ -671,6 +707,12 @@ def build_parser() -> argparse.ArgumentParser:
         "funding-feasibility", help="Report funding data feasibility"
     )
     funding.set_defaults(func=cmd_funding_feasibility)
+
+    backup = sub.add_parser("backup", help="Backup the SQLite database")
+    backup.add_argument(
+        "--dir", default=None, help="Backup directory (default: HLQ_BACKUP_DIR or /var/data/backups)"
+    )
+    backup.set_defaults(func=cmd_backup)
 
     return parser
 

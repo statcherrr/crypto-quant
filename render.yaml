@@ -1,0 +1,55 @@
+# Render deployment configuration for Option A:
+# Single disk-backed Render Web Service.
+# One paid Web Service owns the persistent disk.
+# API, scheduler, and paper-trading processes run within that service.
+# Static frontend served from same origin.
+# SQLite is accessed only by this service (no concurrent access).
+
+services:
+  - type: web
+    name: hyperliquid-quant-api
+    env: python
+    pythonVersion: "3.11.9"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python api/server.py
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: HLQ_MODE
+        value: "research"
+      - key: HLQ_STORAGE__DATABASE_PATH
+        value: /var/data/market_data.db
+      - key: HLQ_STORAGE__SNAPSHOT_DIR
+        value: /var/data/universe_snapshots
+      - key: HLQ_STORAGE__EXPORT_DIR
+        value: /var/data/exports
+      - key: HLQ_LOGGING__LEVEL
+        value: "INFO"
+      - key: HLQ_LOGGING__JSON_LOGS
+        value: "true"
+    disk:
+      name: quant-data
+      mountPath: /var/data
+      sizeGB: 10
+
+# No separate Worker service — scheduler runs in-process within the Web service.
+# No Cron Job with persistent disk — Render limitation.
+# All data persistence goes through the single disk-backed SQLite database.
+
+# Render Plan requirements:
+# - Starter plan or higher (persistent disk requires paid plan)
+# - Minimum 10 GB disk (this config requests 10 GB)
+# - Environment variables set in dashboard or via render.yaml
+# - Python 3.11 runtime
+
+# Manual dashboard actions (required):
+# 1. Ensure the service plan includes persistent disk (Starter or higher)
+# 2. If not already set, configure the service to use the attached disk
+#    for /var/data (Render auto-mounts when disk is configured)
+# 3. Set PORT environment variable if not auto-detected (usually auto)
+# 4. Deploy after verifying environment variables
