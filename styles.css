@@ -1,0 +1,322 @@
+/* InstitutionalQuant Terminal — Dark-first, charcoal/near-black theme.
+   Restrained accents: green for positive, red for negative.
+   No gradients, no glowing elements, no oversized cards.
+   Strong typography, clean grids, subtle borders.
+   Copyright 2026 - all rights reversed for fair use. */
+
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,8-120,400;0,8-120,500;0,8-120,600;1,8-120,400;1,8-120,500&display=swap');
+
+:root {
+  --bg: #0a0a0f;
+  --bg-subtle: #12121a;
+  --card: #1a1a24;
+  --card-hover: #20202a;
+  --border: #2a2a3a;
+  --text: #e8e8f0;
+  --text-muted: #7a7a8a;
+  --accent-green: #00e676;
+  --accent-red: #ff4757;
+  --accent-amber: #ffa502;
+  --transition-fast: 150ms ease;
+  --transition-normal: 250ms ease;
+}
+
+/* Page base */
+body {
+  font-family: 'DM Sans', sans-serif;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Terminal wrapper */
+.terminal {
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+/* Top bar */
+.top-bar {
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.top-bar .logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.top-bar .logo .symbol {
+  font-weight: 600;
+  color: var(--accent-green);
+  font-size: 1.2rem;
+}
+.top-bar .logo .name {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.top-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.environment {
+  padding: 2px 6px;
+  background: var(--card);
+  border-radius: 3px;
+  font-size: 0.7rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.api-status {
+  padding: 2px 6px;
+  background: var(--card);
+  border-radius: 3px;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+.refresh-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px 8px;
+  font-size: 1.2rem;
+  transition: color var(--transition-fast);
+}
+.refresh-btn:hover {
+  color: var(--accent-green);
+}
+
+/* Sidebar */
+.sidebar {
+  width: 52px;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+}
+.sidebar ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.sidebar li {
+  width: 100%;
+  margin: 4px 0;
+}
+.sidebar a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 44px;
+  color: var(--text-muted);
+  text-decoration: none;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.sidebar a.active {
+  background: var(--card);
+  color: var(--text);
+}
+.sidebar a:hover:not(.active) {
+  background: var(--bg-subtle);
+  color: var(--accent-green);
+}
+.sidebar a svg {
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  flex-shrink: 0;
+}
+
+/* Main content */
+.main-content {
+  flex: 1;
+  padding: 24px;
+  overflow-y: auto;
+  width: 100%;
+}
+.main-content .panel {
+  display: none;
+}
+.main-content .panel.active {
+  display: block;
+}
+.main-content h1,
+.main-content h2 {
+  margin: 0 0 12px 0;
+  font-weight: 600;
+  color: var(--text);
+  font-size: 1.1rem;
+}
+.main-content h3 {
+  margin: 0 0 8px 0;
+  font-weight: 500;
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+/* Panel header */
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.panel-header .panel-status {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+/* Grid layouts */
+.grid-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.grid-three-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+}
+
+/* Cards */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  transition: border-color var(--transition-fast);
+}
+.card:hover {
+  border-color: var(--accent-green);
+}
+
+/* Metric rows */
+.metric-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 4px 0;
+  font-size: 0.75rem;
+}
+.metric-row .metric-label {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.metric-value {
+  color: var(--text);
+  font-family: 'DM Sans', sans-serif;
+  font-feature-settings: 'pnum';
+}
+
+/* Tables */
+.table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+th,
+td {
+  padding: 8px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+th {
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+tr:hover td {
+  background: var(--bg-subtle);
+}
+.empty {
+  padding: 20px;
+  color: var(--text-muted);
+  text-align: center;
+  font-size: 0.8rem;
+
+/* Status badges */
+.status-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 0.65rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.status-ok { color: var(--accent-green); }
+.status-error { color: var(--accent-red); }
+.status-warning { color: var(--accent-amber); }
+
+/* Buttons */
+.btn {
+  display: inline-block;
+  padding: 6px 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.btn:hover {
+  background: var(--card-hover);
+  border-color: var(--accent-green);
+}
+
+/* Small captions */
+.small-caption {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .grid-two-col {
+    grid-template-columns: 1fr;
+  }
+  .grid-three-col {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    display: none;
+  }
+  .main-content {
+    padding: 12px;
+  }
+}
