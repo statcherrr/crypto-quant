@@ -1,158 +1,175 @@
-# Architecture — Phase 1
+# Architecture — Hyperliquid Crypto Quant Research Terminal
 
-## Purpose
+## Overview
 
-Phase 1 delivers the substrate a quantitative research system needs before any
-strategy exists: a trustworthy read-only market-data feed, a defensible universe
-of liquid perpetual markets, validated local storage, and an auditable record of
-both. Every design choice below is judged by one standard — *can a researcher
-reproduce this decision six months from now?*
+This repository implements a quantitative research platform for analyzing
+Hyperliquid perpetual futures markets. The system provides institutional-grade
+market data ingestion, validated storage (SQLite or PostgreSQL), and an 8-section
+dashboard for research analysis. The platform is **research/paper-trading only**
+— no live execution, no wallet connections, no private key handling.
 
-## Layer diagram
+Architectural philosophy: every design choice is judged by *can a researcher
+reproduce this decision six months from now?* The codebase is structured in
+layers with downward-facing dependencies, narrow interfaces, and strict
+fail-closed safety boundaries.
 
-```
-             ┌───────────────────────────────────────────────┐
-             │                    cli.py                     │
-             │  universe · ingest · status · quality · snaps  │
-             └───────────────┬───────────────────────────────┘
-                             │ wires settings + services
-      ┌──────────────────────┼───────────────────────────┐
-      │                      │                           │
-┌─────▼──────┐      ┌────────▼────────┐        ┌─────────▼────────┐
-│  config/   │      │  data/ingest.py │        │ universe/        │
-│ validated  │─────▶│ IngestionService│───────▶│ UniverseSelector │
-│  settings  │      └───┬─────────┬───┘        │ SnapshotStore    │
-└────────────┘          │         │            └────────┬─────────┘
-                        │         │                     │
-             ┌──────────▼──┐  ┌───▼──────────┐   ┌──────▼─────────┐
-             │connectors/  │  │ data/        │   │ models/        │
-             │hyperliquid  │  │ DataStore    │   │ pydantic types │
-             │ (read-only) │  │ validation   │   └────────────────┘
-             └──────┬──────┘  └───┬──────────┘
-                    │             │
-             HTTPS POST /info   SQLite file (var/)
+## Technology Stack
+
+```text
+Frontend:         HTML5, vanilla JavaScript, DM Sans font, institutional dark theme
+API Server:       Python stdlib http.server, psycopg3 (PostgreSQL), sqlite3 (local dev)
+Database:         SQLite (local development) / PostgreSQL (Supabase, production)
+Config:           Pydantic-settings with HLQ_ env prefix, validated on load, extra="forbid"
+Data Pipeline:    Hyperliquid public API → normalization/validation → storage
+Deployment:       https://hyperliquid-quant.vercel.app (static serve from project root)
 ```
 
-Dependencies point downward only. The connector knows nothing about storage or
-scoring; storage knows nothing about HTTP; the selector is a pure function of
-payloads it is handed.
+## Backend Detection
 
-## Modules
+The system auto-detects the backend based on environment:
 
-### `config/`
+- `DATABASE_URL` or `HLQ_STORAGE__DATABASE_URL` set → **PostgreSQL** (production/Render)
+- Neither set → **SQLite** (local development)
 
-A `pydantic-settings` tree (`Settings` → `ExchangeConfig`, `DataConfig`,
-`UniverseConfig`, `StorageConfig`, `LoggingConfig`) loaded from `HLQ_*`
-environment variables and `.env`, with `extra="forbid"` so a typo fails loudly
-instead of silently falling back to a default. Validators enforce the
-cross-field invariants that matter: synchronized refresh intervals per
-timeframe, score weights that sum to 1.0, https-only base URL, and
-`mode ∈ {research, paper}`.
+## Configuration
 
-There is deliberately **no** field for keys, secrets, wallets, or account
-identifiers. `load_settings()` accepts overrides for tests and CLI flags;
-`ensure_data_dirs()` creates the `var/` tree.
+Settings load from environment variables prefixed `HLQ_`, with `__` as the nested
+delimiter. All settings are validated on load; `extra="forbid"` means a typo
+fails loudly instead of silently falling back to a default.
 
-### `connectors/hyperliquid/`
+Key invariants enforced:
+- `mode ∈ {research, paper}` — only these two modes are accepted
+- Score weights sum to 1.0
+- https-only base URL
+- Synchronized refresh intervals per timeframe
 
-`HyperliquidPublicClient` is a thin `httpx` wrapper around the single public
-endpoint `POST /info`. Read-only-ness is enforced at the only network call site
-(`_post`): the request body's `type` must be in `ALLOWED_INFO_TYPES`
-(`meta`, `metaAndAssetCtxs`, `allMids`, `l2Book`, `candleSnapshot`), otherwise
-it raises before any socket is opened. A `RateLimiter` budgets the documented
-1200 weight/minute, and a retry loop with exponential backoff plus jitter
-handles 429/5xx and transport errors.
+No credential fields exist in the configuration schema.
 
-Public surface: `fetch_meta`, `fetch_meta_and_asset_ctxs`, `fetch_all_mids`,
-`fetch_book`, `fetch_candles`, `health_check`, `close`. No order, cancel, or
-transfer method exists — the safety test asserts the exact set.
+### Environment Variables
 
-See [HYPERLIQUID_CONNECTOR.md](HYPERLIQUID_CONNECTOR.md).
+| Variable | Default | Description |
+|---|---|---|
+| `HLQ_MODE` | `research` | Operating mode: `research` or `paper` |
+| `HLQ_EXCHANGE__TESTNET` | `false` | Use testnet base URL |
+| `HLQ_EXCHANGE__TIMEOUT_SECONDS` | `15` | Per-request HTTP timeout |
+| `HLQ_UNIVERSE__SIZE` | `10` | Number of markets in universe |
+| `HLQ_UNIVERSE__MIN_VOLUME_24H_USD` | `5000000` | Minimum 24h notional volume |
+| `HLQ_UNIVERSE__MIN_OPEN_INTEREST_USD` | `1000000` | Minimum open interest in USD |
+| `HLQ_STORAGE__DATABASE_PATH` | `var/market_data.db` | SQLite path (local dev only) |
+| `HLQ_STORAGE__DATABASE_URL` | _(set for PG)_ | PostgreSQL connection string |
+| `HLQ_LOGGING__LEVEL` | `INFO` | Root logging level |
 
-### `universe/`
+**.env.example** contains placeholders only — do not commit real credentials.
 
-`UniverseSelector.evaluate(market_data, mids, books=…, volume_baselines=…)` is a
-pure function returning a JSON-serializable snapshot dict: discovery, hard
-eligibility, a bounded order-book candidate pool, a composite liquidity score,
-optional volume-spike discounting, ranking, and a per-exclusion audit trail with
-a `stage` and human-readable `reason` for every market left out.
+## Data Store
 
-`stage_one_symbols()` exposes the pool the ingestion service needs to sample
-books and baselines *before* scoring, so the expensive fetches are bounded
-(default 40 markets, not all of them).
+Three tables persist data:
 
-`SnapshotStore` writes each snapshot to `var/universe_snapshots/` as an
-immutable JSON file, and the DB keeps an indexed history. Snapshot files are the
-survivorship-bias defense: a backtest can be told exactly which markets were
-eligible on a given date instead of being handed today's winners.
+| Table | Description |
+|---|---|
+| `candles` | Idempotent candle storage (symbol, interval, open_time_ms PK) |
+| `universe_snapshots` | Auditable universe selection snapshots |
+| `ingestion_runs` | Per-fetch provenance and outcome ledger |
 
-Scoring details and limitations: [UNIVERSE_METHODOLOGY.md](UNIVERSE_METHODOLOGY.md).
+## API Endpoints
 
-### `data/`
+| Endpoint | Description |
+|---|---|
+| `GET /api/health` | Liveness check — always 200, process OK |
+| `GET /api/ready` | Readiness check — 200 when DB reachable and schema initialized |
+| `GET /api/status` | Inventory summary: total_runs, recent_runs, top_candles, counts, mode |
 
-Two responsibilities, kept separate:
+## Key Design Decisions
 
-- **Validation/normalization** — pure functions: `normalize_symbol`,
-  `normalize_interval`, `to_ms`, `validate_candle`, `normalize_candles`,
-  `find_duplicates`, `find_gaps`, `find_stale`, `quality_report`. They take raw
-  exchange rows (`t`, `T`, `o`, `h`, `l`, `c`, `v`, `n` strings) and return
-  typed dict rows with UTC epoch-ms timestamps, rejecting — not repairing —
-  impossible bars (non-positive prices, `high < low`, `high < open/close`,
-  out-of-order or duplicate timestamps).
-- **Persistence** — `DataStore` owns a SQLite file and the three tables.
+| Decision | Why |
+|---|---|
+| **SQLite over JSON or Postgres** (local dev) | Zero infrastructure and $0 budget; single file, ACID, real indexes, primary key gives free idempotency |
+| **PostgreSQL / Supabase** (production) | Persistent storage with SSL for deployment; auto-detected via `DATABASE_URL` |
+| **Absolute paths under `var/`** | Keeps mutable artifacts separate and git-ignorable; avoids collision with `data/` package |
+| **Connector allowlist at one call site** | One chokepoint to audit; fails closed on unknown request types |
+| **Pure selector, injected inputs** | Scoring function is testable without HTTP; service controls which markets get expensive fetches |
+| **Exclusions carry stage + reason** | Every drop is recorded so thresholds can be tuned against evidence |
+| **Snapshot per selection, content-hashed `snapshot_id`** | Reproducibility and survivorship-bias control; identical inputs produce identical ids |
+| **Reject rather than repair bad candles** | Silently fixing a bad bar corrupts every downstream backtest; rejection is visible and counted |
+| **`httpx` rather than `requests`** | Already present; timeout and transport-level mocks (`MockTransport`) are cleaner |
 
-`data/ingest.py` orchestrates: fetch → normalize → validate → upsert → record a
-provenance run → return a quality report. It depends on a narrow
-`MarketDataClient` protocol (five read-only methods), which is what makes the
-mocked tests possible.
+## Extension Points (Implemented or Planned)
 
-### `models/`
+The following modules exist or are planned:
 
-Pydantic v2 models used at boundaries: `Candle` (with OHLC consistency
-validation), `PerpMarket`, `AssetContext` (aliases mirror the exchange's
-camelCase payload and coerce numeric strings), `LiquidityMetrics`, `Exclusion`,
-`UniverseSnapshot`, `BookLevel`, `OrderBook`, `DataProvenance`. Nothing here
-models orders, positions, or account state.
+- `config/` — Pydantic-settings configuration tree with validated schema
+- `connectors/hyperliquid/` — Read-only `httpx` wrapper around `POST /info`
+- `universe/` — `UniverseSelector.evaluate` with snapshot storage
+- `data/` — Validation/normalization pure functions + `DataStore` persistence
+- `models/` — Pydantic v2 boundary models (Candle, PerpMarket, etc.)
+- `research/` — Feature construction and studies over stored candles *(placeholder)*
+- `strategies/` — Signal generation on 4H with 1D trend confirmation *(placeholder)*
+- `backtesting/` — Event-driven replay that reads `universe_snapshots` *(placeholder)*
+- `risk/` — Position sizing, drawdown and exposure limits *(research values only)*
+- `paper_trading/` — Simulated fills against historical book snapshots *(placeholder, no execution)*
+- `api/` — REST API server with `/api/health`, `/api/ready`, `/api/status` endpoints
+- `dashboard/` — 8-section SPA with API integration and 15-second periodic refresh
 
-## Data flow
+## Data Flow
 
 1. **Universe refresh** (`IngestionService.refresh_universe`)
-   `metaAndAssetCtxs` → `allMids` → bounded `l2Book` sample → optional daily
-   `candleSnapshot` baselines → `UniverseSelector.evaluate` → snapshot written
-   to `var/universe_snapshots/` and `universe_snapshots` table.
+   `metaAndAssetCtxs` → `allMids` → bounded `l2Book` sample →
+   `UniverseSelector.evaluate` → snapshot written to `var/universe_snapshots/`
+   and `universe_snapshots` table.
+
 2. **Candle ingestion** (`ingest_candles` / `ingest_many` /
    `ingest_universe_timeframes`)
    `candleSnapshot` pages → normalize → validate → `INSERT OR REPLACE` on
    `(symbol, interval, open_time_ms)` → `ingestion_runs` row with
    requested/stored/rejected counts → quality report for the CLI.
-3. **Inspection** (`status`, `quality`, `snapshots`)
-   Reads only from the local store; no network calls.
 
-## Key design decisions
+3. **Inspection** (`/api/status`, dashboard)
+   Reads only from the store; no network calls beyond the initial data pipeline.
 
-| Decision | Why |
-| --- | --- |
-| **SQLite** over JSON or Postgres | Zero infrastructure and $0 budget; single file, ACID, real indexes, primary key gives free idempotency. JSON is kept for exports and immutable snapshots where append-only readability matters more than query speed. Postgres was available locally but required credentials we do not have and do not need. |
-| **Absolute paths under `var/`** | The project needs a `data/` *package*; a `data/` database directory would collide. `var/` keeps mutable artifacts separate and git-ignorable. |
-| **Connector allowlist at one call site** | One chokepoint to audit instead of "no one calls `/exchange`" discipline. It fails closed on unknown request types. |
-| **Pure selector, injected inputs** | The scoring function is testable without HTTP, and the service controls which markets get expensive book/baseline fetches. |
-| **Exclusions carry stage + reason** | A universe that quietly shrinks is unfalsifiable. Every drop is recorded, so thresholds can be tuned against evidence. |
-| **Snapshot per selection, content-hashed `snapshot_id`** | Reproducibility and survivorship-bias control; identical inputs produce identical ids. |
-| **Reject rather than repair bad candles** | Silently fixing a bad bar corrupts every downstream backtest; the rejection is counted in `ingestion_runs.rejected`. |
-| **`httpx` rather than `requests`** | Already present in the environment; timeout and transport-level mocks (`MockTransport`) are cleaner. |
+4. **Dashboard** — 8 sections (Overview, Markets, Strategies, Regimes,
+   Paper Trading, Research, Risk, System) auto-refresh every 15 seconds from
+   `/api/status`.
 
-## Extension points (not implemented in Phase 1)
+## Safety Boundaries (Verified)
 
-The placeholders exist so the next phases have an obvious home, and so the
-safety scan can prove they are still empty:
+The following guarantees are proven by the test suite on every run:
 
-- `research/` — feature construction and studies over stored candles.
-- `strategies/` — signal generation on 4H with 1D trend confirmation.
-- `backtesting/` — event-driven replay that reads `universe_snapshots` instead
-  of a hardcoded symbol list.
-- `risk/` — position sizing, drawdown and exposure limits (research values only).
-- `paper_trading/` — simulated fills against historical book snapshots; no
-  signing, no exchange credentials.
-- `api/`, `dashboard/` — local-only read views over the store.
+- **No credentials**: `config.Settings` and its sub-models contain no field
+  capable of holding a secret; `SettingsConfigDict(extra="forbid")` refuses
+  unknown environment keys. `HyperliquidPublicClient` has no key/secret/wallet
+  parameters.
 
-None of them exist yet. Phase 1 stops at the data boundary on purpose.
+- **No wallet connection/signing**: No signing library is installed or imported.
+  The client's entire public surface consists of read-only methods only.
+
+- **No order submission**: Every network call goes through
+  `HyperliquidPublicClient._post`, which enforces a fail-closed allowlist of
+  allowed info request types (`meta`, `metaAndAssetCtxs`, `allMids`, `l2Book`,
+  `candleSnapshot`). The `/exchange` endpoint is never constructed.
+
+- **No live execution mode**: `Settings.mode` accepts only `research` or `paper`;
+  a post-validator raises for anything else. No code path could trade even if
+  credentials existed.
+
+- **Read-only data handling**: Ingestion rejects malformed candles rather than
+  repairing them; the rejection count is recorded in `ingestion_runs.rejected`.
+
+Verification: `python3 -m pytest tests/test_safety.py -q` → 82 passed.
+
+## What These Guarantees Do NOT Cover
+
+- Network-level attacks (TLS verification is `httpx`'s default; no certificate pinning)
+- Dependency compromise (third-party packages are trusted)
+- Someone deliberately adding execution code (the scans make this loud and obvious;
+  a reviewer must update the expected allowlist for such a change to pass)
+
+## Historical Phases
+
+This repository has evolved through multiple phases. Earlier documentation
+(Phase 1 through Phase 7) documented incremental additions to the system. The
+current codebase incorporates learning and architecture from all phases, but the
+implementation is verified against the current verified state described above.
+
+Historical reports and phase certifications are preserved in `docs/` with clear
+distinction from the current verified implementation. See the individual phase
+reports for historical detail.

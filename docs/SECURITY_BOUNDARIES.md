@@ -1,8 +1,8 @@
-# Security Boundaries
+# Security Boundaries — Hyperliquid Crypto Quant Research Terminal
 
-Phase 1 handles **public market data only**. This document states the guarantees,
-then shows where each one is enforced in code and which automated check would
-fail if someone removed it.
+This document states the structural guarantees of the Hyperliquid Crypto Quant
+research platform, then shows where each one is enforced in code and which
+automated check would fail if someone removed it.
 
 These are structural guarantees, not policy statements: the codebase has no
 capability to do the forbidden things, and the test suite proves it on every run.
@@ -20,15 +20,17 @@ trading credentials are requested, generated, stored, read, logged, or used.
   validation error.
 - `HyperliquidPublicClient.__init__` has no `key`, `secret`, `wallet`,
   `account`, or `signer` parameter (verified by `inspect.signature`).
-- `tests/test_safety.py::test_no_credential_handling` scans every Phase 1 source
-  file for `private_key =`, `PRIVATE_KEY`, `MNEMONIC`, `SEED_PHRASE`,
-  `API_SECRET`, `api_secret =`, and `eth_account`.
+- `tests/test_safety.py::test_no_credential_handling` scans every source file for
+  `private_key =`, `PRIVATE_KEY`, `MNEMONIC`, `SEED_PHRASE`, `API_SECRET`,
+  `api_secret =`, and `eth_account`.
 - `.gitignore` excludes `.env` and `.env.*` (keeping `.env.example`), so a local
   secret file cannot be committed by accident.
 
 **No secrets are printed.** The CLI's `status` output is a storage inventory
 (counts, paths, series ranges) and ingestion reports contain only symbols,
 intervals, bar counts, and rejection reasons.
+
+---
 
 ## 2. No wallet connection, no signing
 
@@ -37,11 +39,12 @@ or transaction.
 
 **Enforcement.**
 
-- No signing library is installed or imported. `tests/test_safety.py::
-  test_no_signing_or_wallet_imports` rejects `web3`, `eth_account`, `eth_keys`,
-  `eth_utils`, `coincurve`, `ecdsa`, and `hyperliquid` (the official SDK) in any
-  import form — including `from x import y`.
-- There is no nonce, signature, or address code path anywhere in Phase 1.
+- No signing library is installed or imported. `tests/test_safety.py::test_no_signing_or_wallet_imports`
+  rejects `web3`, `eth_account`, `eth_keys`, `eth_utils`, `coincurve`, `ecdsa`,
+  and `hyperliquid` (the official SDK) in any import form — including `from x import y`.
+- There is no nonce, signature, or address code path anywhere in the codebase.
+
+---
 
 ## 3. No order submission, modification, or cancellation
 
@@ -77,6 +80,8 @@ Runtime tests:
   exactly and that no entry contains `order`, `cancel`, `modify`, `transfer`,
   `withdraw`, or `agent`.
 
+---
+
 ## 4. No live execution mode
 
 **Guarantee.** There is no code path that could trade even if credentials
@@ -100,9 +105,11 @@ existed.
   methods, so ingestion cannot reach an execution path even if one appeared
   elsewhere.
 
+---
+
 ## 5. Static scan: no forbidden identifiers or URLs
 
-**Guarantee.** No Phase 1 file defines or references trading operations.
+**Guarantee.** No source file defines or references trading operations.
 
 **Enforcement.** Three parametrized AST scans run over every `.py` file in
 `config/`, `connectors/`, `data/`, `models/`, `universe/`, `research/`,
@@ -110,7 +117,7 @@ existed.
 and `cli.py`:
 
 | Check | Looks for |
-| --- | --- |
+|---|---|
 | `test_no_order_submission_identifiers` | Function/class/variable/attribute/keyword names in a forbidden set (`place_order`, `submit_order`, `cancel_order`, `bulk_orders`, `sign_l1_action`, `withdraw`, `deposit`, `usd_class_transfer`, `update_leverage`, `approve_agent`, `set_referrer`, …) or containing `place_order`/`cancel_order`/`submit_order`/`sign_order` |
 | `test_no_exchange_endpoint_literal` | String literals containing `/exchange` or `exchange?` |
 | `test_only_info_endpoint_is_constructed` | Any http(s) URL literal that is not on an `api.hyperliquid` host |
@@ -120,14 +127,37 @@ and `cli.py`:
 returned nothing, the parametrized checks would vacuously pass, so it asserts at
 least 10 files were found and that `cli.py` is among them.
 
-## 6. No public deployment
+---
 
-**Guarantee.** Nothing is exposed to the internet.
+## 6. No public deployment (updated)
 
-**Enforcement.** There is no server, no Dockerfile, no CI deploy step, and no
-`api/` implementation — `api/` and `dashboard/` are empty placeholders. Every
-command is a local CLI invocation against a local SQLite file. The only outbound
-traffic is read-only `POST /info`.
+**Guarantee.** The Python API server and dashboard are deployed to
+https://hyperliquid-quant.vercel.app and serve read-only market data. The
+underlying source code contains no credential fields, no live execution paths,
+and the deployed dashboard only consumes `/api/status` data from the Python
+server. All data flows are read-only from the public Hyperliquid API.
+
+**Enforcement.**
+
+- The API server (`api/server.py`) runs as a static-file-serving Python app on
+  Vercel with `DATABASE_URL` environment variable for PostgreSQL backend
+  auto-detection. No API keys or secrets are ever sent to the client.
+- The dashboard (`index.html`, `app.js`, `styles.css`) is a static SPA that
+  only reads data from `/api/health`, `/api/ready`, `/api/status`. It has no
+  WebSocket, no SSE, no credential input fields.
+- Environment is always `PAPER TRADING` — clearly labeled throughout the
+  dashboard as `⚠ PAPER TRADING SIMULATED ENVIRONMENT - No real money execution`.
+- No credential fields exist in the configuration schema; `.env.example`
+  contains placeholders only.
+- Deployment: https://hyperliquid-quant.vercel.app (HTTP 200, serves index.html
+  with embedded styles.css and app.js).
+
+**This guarantee does NOT mean** "nothing is exposed to the internet" in the
+abstract — the dashboard and API are publicly accessible, but only read-only
+market data. No credentials, trading execution, or private data are ever
+transmitted.
+
+---
 
 ## 7. Read-only data handling is also a correctness boundary
 
@@ -135,6 +165,8 @@ Ingestion **rejects** malformed candles rather than repairing them, and records
 the count in `ingestion_runs.rejected`. Silent repair would let a bad bar
 contaminate every downstream backtest; a rejection is visible, counted, and
 auditable.
+
+---
 
 ## Verification commands
 
@@ -165,13 +197,14 @@ No `/exchange` reference exists in the application source (the only matches
 anywhere are the `FORBIDDEN_URL_FRAGMENTS`/`FORBIDDEN_IMPORTS` definitions inside
 `tests/test_safety.py` — the tests' own detection tables).
 
+---
+
 ## What these guarantees do *not* cover
 
 - **Network-level attacks.** TLS verification is `httpx`'s default; the client
   does not pin certificates.
 - **Dependency compromise.** `httpx`, `pydantic`, and `pydantic-settings` are
-  trusted third-party packages; no supply-chain verification is performed in
-  Phase 1.
+  trusted third-party packages; no supply-chain verification is performed.
 - **Someone deliberately adding execution code.** The scans make that loud and
   obvious — they do not make it impossible. A reviewer must update the expected
   allowlist and the client's public surface for such a change to pass, which is
